@@ -12,8 +12,21 @@ API_KEY = os.environ.get("API_KEY")  # must match the API service's API_KEY, if 
 mcp = FastMCP("bescom-bill")
 
 
-def _failed(message: str) -> dict:
-    return {"status": "failed", "error": message, "bill_amount": None}
+def _failed(account_id: str, error: str) -> dict:
+    if error == "invalid account id":
+        message = (
+            f"BESCOM does not recognise account ID {account_id}. "
+            "Ask the user to check the number on their bill."
+        )
+    else:
+        message = f"Could not fetch the bill for account {account_id} ({error}). Retrying may work."
+    return {
+        "status": "failed",
+        "account_id": account_id,
+        "error": error,
+        "bill_amount": None,
+        "message": message,
+    }
 
 
 @mcp.tool
@@ -30,15 +43,17 @@ async def get_bill_from_accountid(
         ),
     ],
 ) -> dict:
-    """Get the current BESCOM electricity bill amount for a customer account.
+    """Get the current payable electricity bill for a BESCOM (Bengaluru, India) account.
 
     The account ID is a plain number made only of digits (for example 9234399).
     If the user writes it with extra text like "bill9234399" or "account no. 9234399",
-    pass only the digits.
+    pass only the digits, and tell the user you removed the extra text.
 
-    Returns {"status": "success" | "failed", "error": str | None,
-    "bill_amount": int | None}. A "failed" status with error "invalid account id"
-    means BESCOM does not recognise that number.
+    The amount returned is the net amount payable, in Indian rupees (INR), as an
+    integer. The result includes a ready-to-read "message"; use it to answer.
+    A "failed" status means no bill was fetched: "invalid account id" means BESCOM
+    does not recognise that number; any other error is a technical problem and the
+    user can simply retry.
     """
     headers = {"X-API-Key": API_KEY} if API_KEY else {}
     try:
@@ -48,11 +63,26 @@ async def get_bill_from_accountid(
                 f"{BILL_API_URL}/bill", json={"account_id": account_id}, headers=headers
             )
         resp.raise_for_status()
-        return resp.json()
+        data = resp.json()
     except httpx.HTTPStatusError as exc:
-        return _failed(f"bill API returned {exc.response.status_code}")
+        return _failed(account_id, f"bill API returned {exc.response.status_code}")
     except httpx.HTTPError as exc:
-        return _failed(f"could not reach bill API: {exc.__class__.__name__}")
+        return _failed(account_id, f"could not reach bill API: {exc.__class__.__name__}")
+
+    if data.get("status") == "success":
+        amount = data["bill_amount"]
+        return {
+            "status": "success",
+            "account_id": account_id,
+            "bill_amount": amount,
+            "currency": "INR",
+            "amount_meaning": "net amount payable on the current BESCOM bill",
+            "message": (
+                f"The net amount payable for BESCOM account {account_id} "
+                f"is ₹{amount:,} (Indian rupees)."
+            ),
+        }
+    return _failed(account_id, data.get("error") or "unknown error")
 
 
 if __name__ == "__main__":
