@@ -1,7 +1,9 @@
 import os
+from typing import Annotated
 
 import httpx
 from fastmcp import FastMCP
+from pydantic import Field
 
 # URL of the containerized bill API (api.py), e.g. https://bescom-api.onrender.com
 BILL_API_URL = os.environ.get("BILL_API_URL", "http://localhost:8000").rstrip("/")
@@ -15,11 +17,28 @@ def _failed(message: str) -> dict:
 
 
 @mcp.tool
-async def get_bill_from_accountid(account_id: str) -> dict:
-    """Get the current BESCOM electricity bill amount for an account id.
+async def get_bill_from_accountid(
+    account_id: Annotated[
+        str,
+        Field(
+            pattern=r"^\d+$",
+            description=(
+                "The BESCOM account ID: digits only, e.g. 9234399. "
+                "No letters, spaces, dashes or prefixes such as 'bill' or 'ID'. "
+                "Pass it as a string so leading zeros are kept."
+            ),
+        ),
+    ],
+) -> dict:
+    """Get the current BESCOM electricity bill amount for a customer account.
+
+    The account ID is a plain number made only of digits (for example 9234399).
+    If the user writes it with extra text like "bill9234399" or "account no. 9234399",
+    pass only the digits.
 
     Returns {"status": "success" | "failed", "error": str | None,
-    "bill_amount": int | None}.
+    "bill_amount": int | None}. A "failed" status with error "invalid account id"
+    means BESCOM does not recognise that number.
     """
     headers = {"X-API-Key": API_KEY} if API_KEY else {}
     try:
